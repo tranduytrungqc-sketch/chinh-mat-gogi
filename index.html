@@ -121,8 +121,8 @@ const SPECS=[
  {main:1,k:'sang',l:'Da sáng hơn',min:0,max:28,step:1,def:16,show:v=>Math.round(v/28*100)+'%'},
  {main:1,k:'hong',l:'Da hồng hơn',min:0.8,max:1.5,step:0.01,def:1.25,show:v=>Math.round((v-0.8)/0.7*100)+'%'},
  {main:1,k:'vang',l:'Bớt vàng',min:0.1,max:1,step:0.01,def:0.45,inv:1,show:v=>Math.round((1-v)/0.9*100)+'%'},
- {main:1,k:'muot',l:'Da mịn hơn',min:0,max:1.5,step:0.05,def:1,show:v=>Math.round(v/1.5*100)+'%'},
- {main:1,k:'mun',l:'Xoá mụn, nốt',min:0,max:1.5,step:0.05,def:1,show:v=>Math.round(v/1.5*100)+'%'},
+ {main:1,k:'muot',l:'Da mịn hơn',min:0,max:1.5,step:0.05,def:0.5,show:v=>Math.round(v/1.5*100)+'%'},
+ {main:1,k:'mun',l:'Xoá mụn, nốt',min:0,max:1.5,step:0.05,def:0.8,show:v=>Math.round(v/1.5*100)+'%'},
  {main:1,k:'sona',l:'Son đậm hơn',min:0,max:1,step:0.02,def:0.62,show:v=>Math.round(v*100)+'%'},
  {main:1,k:'mi',l:'Viền mi đậm hơn',min:0,max:1,step:0.02,def:0.26,show:v=>Math.round(v*100)+'%'},
  {main:1,k:'bag',l:'Bọng mắt',min:0,max:2,step:0.1,def:1,show:v=>Math.round(v/2*100)+'%'},
@@ -137,8 +137,8 @@ const SPECS=[
  {g:'Nâng cao: hàm và má',k:'vl',l:'Hàm gọn hai bên (bằng bóng)',min:0,max:2,step:0.1,def:0,show:v=>v.toFixed(1)},
  {g:'Nâng cao: màu GoGi',k:'lut',l:'Màu be kem ấm GoGi',min:0,max:1,step:0.05,def:1,show:v=>Math.round(v*100)+'%'},
 ];
-const NAT={sang:9,hong:1.05,vang:0.6,muot:1,mun:1,tran:0,tay:1,son:1,sona:0.4,tga:158,tgl:150,tgb:136,mat:0.8,mi:0.2,bag:0.8,bong:1,vl:0,lut:1};
-const WHITE={sang:20,hong:1.2,vang:0.3,muot:1.2,mun:1,tran:3,tay:1,son:1,sona:0.5,tga:160,tgl:150,tgb:134,mat:1,mi:0.26,bag:1,bong:1,vl:0.5,lut:1};
+const NAT={sang:9,hong:1.05,vang:0.6,muot:0.4,mun:0.8,tran:0,tay:1,son:1,sona:0.4,tga:158,tgl:150,tgb:136,mat:0.8,mi:0.2,bag:0.8,bong:1,vl:0,lut:1};
+const WHITE={sang:20,hong:1.2,vang:0.3,muot:0.7,mun:0.8,tran:3,tay:1,son:1,sona:0.5,tga:160,tgl:150,tgb:134,mat:1,mi:0.26,bag:1,bong:1,vl:0.5,lut:1};
 const OFF={sang:0,hong:1,vang:1,muot:0,mun:0,tran:0,tay:0,son:0,sona:0,tga:166,tgl:158,tgb:138,mat:0,mi:0,bag:0,bong:0,vl:0,lut:0};
 const P={}; SPECS.forEach(s=>P[s.k]=s.def);
 const FLAGS=['sang','hong','vang','muot','mun','tran','son','sona','tga','tgl','tgb','mat','mi','bag','bong','vl'];
@@ -349,14 +349,29 @@ function smoothStep(d,roi,fm){
   const B=ch.map(a=>{const c=Float32Array.from(a);boxBlur(c,w,h,R1);return c}),Yb=Float32Array.from(Y);boxBlur(Yb,w,h,R1);
   /* xoá mụn, nốt: điểm hơi tối hoặc hơi đỏ hơn vùng quanh, nhỏ */
   if(P.mun>0){
-    const sp=new Float32Array(n);
+    const bin=new Uint8Array(n);
     for(let j=0;j<n;j++){
       const dk=Yb[j]-Y[j],rd=(ch[0][j]-ch[1][j])-(B[0][j]-B[1][j]);
       const s=Math.max(ramp(dk,7,11)*(1-ramp(dk,26,38)),ramp(rd,5,9)*(1-ramp(rd,22,32)));
-      sp[j]=s*fm[j]*(1-prot[j]);
+      bin[j]=(s*fm[j]*(1-prot[j])>0.5)?1:0;
+    }
+    /* chỉ giữ đốm nhỏ, gọn (như script xuất): bỏ vùng dài, to như bóng mũi, nếp mặt */
+    const fw=roi.fw,maxD=Math.max(4,0.068*fw),maxA=Math.max(12,0.0022*fw*fw),lab=new Int32Array(n),sp=new Float32Array(n),st=[];
+    let id=0;
+    for(let j0=0;j0<n;j0++){
+      if(!bin[j0]||lab[j0])continue;id++;let area=0,x0=1e9,x1=-1,y0=1e9,y1=-1;const cells=[];st.length=0;st.push(j0);lab[j0]=id;
+      while(st.length){const j=st.pop();cells.push(j);area++;const x=j%w,y=(j/w)|0;
+        if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+        if(x>0&&bin[j-1]&&!lab[j-1]){lab[j-1]=id;st.push(j-1)}
+        if(x<w-1&&bin[j+1]&&!lab[j+1]){lab[j+1]=id;st.push(j+1)}
+        if(y>0&&bin[j-w]&&!lab[j-w]){lab[j-w]=id;st.push(j-w)}
+        if(y<h-1&&bin[j+w]&&!lab[j+w]){lab[j+w]=id;st.push(j+w)}
+        if(area>maxA*3)break}
+      const bw=x1-x0+1,bh=y1-y0+1,mx=Math.max(bw,bh),mn=Math.min(bw,bh);
+      if(area>=2&&area<=maxA&&mx<=maxD&&mx<=1.9*mn+2){for(const j of cells)sp[j]=1}
     }
     boxBlur(sp,w,h,1);
-    for(let j=0;j<n;j++){const s=clamp01(sp[j]*P.mun*1.6);if(s>0.01){for(let c=0;c<3;c++)ch[c][j]+=(B[c][j]-ch[c][j])*s;Y[j]=.299*ch[0][j]+.587*ch[1][j]+.114*ch[2][j]}}
+    for(let j=0;j<n;j++){const s=clamp01(sp[j]*1.4*P.mun);if(s>0.01){for(let c=0;c<3;c++)ch[c][j]+=(B[c][j]-ch[c][j])*s;Y[j]=.299*ch[0][j]+.587*ch[1][j]+.114*ch[2][j]}}
   }
   /* làm mịn: giữ nét viền, giảm lỗ chân lông */
   if(P.muot>0){
@@ -501,6 +516,7 @@ window.__stat=()=>{const d=ctx.getImageData(0,0,W,H).data;let s=[0,0,0];for(let 
 window.__render=()=>{dirty=true;render()};
 syncUI();
 </script>
+
 
 
 </body></html>
